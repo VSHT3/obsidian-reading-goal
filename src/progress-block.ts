@@ -1,11 +1,12 @@
-import { MarkdownRenderChild, TFile, moment } from "obsidian";
+import { MarkdownRenderChild, TFile, debounce, moment } from "obsidian";
 import type ReadingProgressPlugin from "./main";
 import { formatPercent, renderBar } from "./bar";
 import { progressOptions, type ProgressOptions } from "./block-options";
 import { readLog } from "./history";
 import { bookPace, formatPerDay, plural } from "./pace";
-import { progressLabel } from "./labels";
+import { amount, progressLabel } from "./labels";
 import { movePosition, readBookState, type BookState } from "./progress";
+import { resolveNote } from "./resolve-note";
 import { SetPositionModal } from "./set-position-modal";
 import { TrackBookModal } from "./track-book-modal";
 
@@ -24,6 +25,14 @@ export class ProgressBlock extends MarkdownRenderChild {
 	private readonly source: string;
 	/** Bumped on every repaint, so a slow log read cannot fill a stale one. */
 	private generation = 0;
+	/** Path of the note last drawn, so unrelated metadata changes cost nothing. */
+	private targetPath: string | null = null;
+	/**
+	 * Repaint after another note moves, or for a `file` that names nothing yet.
+	 * Resolving a name can scan every note's aliases, so a burst of edits
+	 * elsewhere costs one scan.
+	 */
+	private readonly scheduleRender = debounce(() => this.render(), 400, true);
 
 	constructor(
 		containerEl: HTMLElement,
@@ -38,9 +47,19 @@ export class ProgressBlock extends MarkdownRenderChild {
 	}
 
 	onload(): void {
+		const { metadataCache, vault } = this.plugin.app;
 		this.registerEvent(
-			this.plugin.app.metadataCache.on("changed", (file) => {
-				if (file.path === this.target()?.path) this.render();
+			metadataCache.on("changed", (file) => {
+				if (file.path === this.targetPath) this.render();
+				// The missing note could be created, or given the alias, at any moment.
+				else if (this.targetPath === null) this.scheduleRender();
+			}),
+		);
+		this.registerEvent(
+			vault.on("rename", (_file, oldPath) => {
+				// The host note's own moves are Obsidian's to redraw.
+				if (!progressOptions(this.source, this.plugin.settings).file) return;
+				if (oldPath === this.targetPath || this.targetPath === null) this.scheduleRender();
 			}),
 		);
 		this.registerEvent(this.plugin.events.on("settings-changed", () => this.render()));
@@ -48,16 +67,9 @@ export class ProgressBlock extends MarkdownRenderChild {
 	}
 
 	/** The note whose progress is shown: the host note unless `file:` overrides it. */
-	private target(): TFile | null {
-		const options = progressOptions(this.source, this.plugin.settings);
-		if (options.file) {
-			return this.plugin.app.metadataCache.getFirstLinkpathDest(
-				options.file.replace(/^\[\[|\]\]$/g, ""),
-				this.sourcePath,
-			);
-		}
-		const file = this.plugin.app.vault.getFileByPath(this.sourcePath);
-		return file instanceof TFile ? file : null;
+	private target(file: string | null): TFile | null {
+		if (file) return resolveNote(this.plugin.app, file, this.sourcePath);
+		return this.plugin.app.vault.getFileByPath(this.sourcePath);
 	}
 
 	private render(): void {
@@ -68,12 +80,13 @@ export class ProgressBlock extends MarkdownRenderChild {
 		root.empty();
 		root.addClass("reading-progress");
 
-		const file = this.target();
+		const file = this.target(options.file);
+		this.targetPath = file?.path ?? null;
 		if (!file) {
 			root.createDiv({
 				cls: "reading-progress-empty",
 				text: options.file
-					? `Reading Goal: no note named "${options.file}".`
+					? `Reading Goal: no note named or aliased "${options.file}".`
 					: "Reading Goal: note not found.",
 			});
 			return;
@@ -97,7 +110,7 @@ export class ProgressBlock extends MarkdownRenderChild {
 			return;
 		}
 
-		const complete = state.current >= total;
+		const complete = state.fraction >= 1;
 		const unknown = [...options.unknown];
 
 		if (options.label.kind !== "hidden") {
@@ -139,7 +152,7 @@ export class ProgressBlock extends MarkdownRenderChild {
 			void this.renderPace(paceEl, file, state, total, options, generation);
 		}
 
-		if (options.showButtons) this.renderButtons(root, file, options);
+		if (options.showButtons) this.renderButtons(root, file, options, state.percent !== null);
 		this.renderUnknown(root, unknown);
 	}
 
@@ -173,7 +186,12 @@ export class ProgressBlock extends MarkdownRenderChild {
 		el.show();
 	}
 
-	private renderButtons(root: HTMLElement, file: TFile, options: ProgressOptions): void {
+	private renderButtons(
+		root: HTMLElement,
+		file: TFile,
+		options: ProgressOptions,
+		byPercent: boolean,
+	): void {
 		const { smallStep, largeStep } = options.settings;
 		const steps: number[] = [];
 		if (options.showMinus) steps.push(-largeStep, -smallStep);
@@ -182,15 +200,16 @@ export class ProgressBlock extends MarkdownRenderChild {
 		const unique = [...new Set(steps.filter((value) => value !== 0))];
 		if (unique.length === 0 && !options.showSet) return;
 
+		const unit = byPercent ? "%" : "";
 		const row = root.createDiv({ cls: "reading-progress-buttons" });
 		for (const step of unique) {
 			const button = row.createEl("button", {
-				text: step > 0 ? `+${step}` : String(step),
+				text: `${step > 0 ? `+${step}` : String(step)}${unit}`,
 				cls: "reading-progress-button",
 			});
 			button.setAttr(
 				"aria-label",
-				`${step > 0 ? "Advance" : "Rewind"} ${plural(Math.abs(step), "page")}`,
+				`${step > 0 ? "Advance" : "Rewind"} ${amount(Math.abs(step), byPercent)}`,
 			);
 			this.registerDomEvent(button, "click", () => {
 				void movePosition(this.plugin.app, file, step, options.settings);
@@ -199,10 +218,10 @@ export class ProgressBlock extends MarkdownRenderChild {
 
 		if (options.showSet) {
 			const button = row.createEl("button", {
-				text: "Page\u2026",
+				text: byPercent ? "Percent\u2026" : "Page\u2026",
 				cls: "reading-progress-button",
 			});
-			button.setAttr("aria-label", "Set position to a specific page");
+			button.setAttr("aria-label", "Set position");
 			this.registerDomEvent(button, "click", () => {
 				new SetPositionModal(this.plugin.app, file, options.settings).open();
 			});

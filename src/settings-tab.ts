@@ -41,7 +41,13 @@ interface Group {
 }
 
 /** The book the preview draws. */
-const SAMPLE: BookState = { total: 688, current: 349, status: "reading", fraction: 349 / 688 };
+const SAMPLE: BookState = {
+	total: 688,
+	current: 349,
+	percent: null,
+	status: "reading",
+	fraction: 349 / 688,
+};
 
 /**
  * The settings tab, described once as rows and rendered two ways.
@@ -154,6 +160,12 @@ export class ReadingProgressSettingTab extends PluginSettingTab {
 						"Frontmatter key holding your position. This is the value the buttons and commands change.",
 						"currentPageProperty",
 						{ validate: this.distinct("currentPageProperty") },
+					),
+					this.text(
+						"Current percentage property",
+						"Frontmatter key for books you track by percentage, such as e-books. A book that has it moves in percent, and its page is worked out from the total pages.",
+						"percentProperty",
+						{ validate: this.distinct("percentProperty") },
 					),
 					this.text(
 						"Status property",
@@ -417,6 +429,7 @@ export class ReadingProgressSettingTab extends PluginSettingTab {
 			[
 				["pagesProperty", "total pages property"],
 				["currentPageProperty", "current page property"],
+				["percentProperty", "current percentage property"],
 				["statusProperty", "status property"],
 				["rereadProperty", "re-read count property"],
 			],

@@ -11,14 +11,15 @@ import {
 import { formatPercent } from "./bar";
 import { GoalBlock } from "./goal-block";
 import { ProgressBlock } from "./progress-block";
-import { GOAL_BLOCK, PROGRESS_BLOCK } from "./block-ids";
+import { DAYS_BLOCK, GOAL_BLOCK, PROGRESS_BLOCK } from "./block-ids";
+import { DaysBlock } from "./days-block";
 import { BASES_VIEW_TYPE, ReadingProgressBasesView } from "./bases-view";
 import { baseTemplate } from "./base-template";
-import { progressTokens } from "./labels";
+import { amount, describePosition, progressTokens } from "./labels";
 import { applyTemplate } from "./template";
 import { BookPickerModal } from "./book-picker";
 import { InsertBlockModal } from "./insert-modal";
-import { describeGoalPace, goalPace, parseDeadline, plural } from "./pace";
+import { describeGoalPace, goalPace, parseDeadline } from "./pace";
 import {
 	collectGoalTotals,
 	finishBook,
@@ -32,7 +33,7 @@ import { ReadingProgressSettingTab } from "./settings-tab";
 import { DEFAULT_SETTINGS, type ReadingProgressSettings } from "./settings";
 import { TrackBookModal } from "./track-book-modal";
 
-export { GOAL_BLOCK, PROGRESS_BLOCK };
+export { DAYS_BLOCK, GOAL_BLOCK, PROGRESS_BLOCK };
 
 export default class ReadingProgressPlugin extends Plugin {
 	settings: ReadingProgressSettings = DEFAULT_SETTINGS;
@@ -54,6 +55,10 @@ export default class ReadingProgressPlugin extends Plugin {
 
 		this.registerMarkdownCodeBlockProcessor(GOAL_BLOCK, (source, el, ctx) => {
 			ctx.addChild(new GoalBlock(el, this, source));
+		});
+
+		this.registerMarkdownCodeBlockProcessor(DAYS_BLOCK, (source, el, ctx) => {
+			ctx.addChild(new DaysBlock(el, this, ctx.sourcePath, source));
 		});
 
 		this.basesAvailable = this.registerBasesView(BASES_VIEW_TYPE, {
@@ -103,7 +108,7 @@ export default class ReadingProgressPlugin extends Plugin {
 	private async reread(file: TFile): Promise<void> {
 		const passes = await startReread(this.app, file, this.settings);
 		if (passes !== null) {
-			new Notice(`${file.basename}: starting pass ${passes + 1}, back to page 0.`, 5000);
+			new Notice(`${file.basename}: starting pass ${passes + 1}, back to the start.`, 5000);
 		}
 	}
 
@@ -145,21 +150,17 @@ export default class ReadingProgressPlugin extends Plugin {
 		const book = this.isBook(active) ? active : null;
 		if (book) {
 			const state = readBookState(this.app.metadataCache.getFileCache(book), this.settings);
-			const complete = state.total !== null && state.current >= state.total;
+			const complete = state.fraction >= 1;
 			const { smallStep, largeStep } = this.settings;
 
 			menu.addItem((item) =>
-				item
-					.setTitle(
-						`${book.basename} \u2014 page ${state.current.toLocaleString()} of ${(state.total ?? 0).toLocaleString()}`,
-					)
-					.setDisabled(true),
+				item.setTitle(`${book.basename} \u2014 ${describePosition(state)}`).setDisabled(true),
 			);
 			if (complete) {
 				add("Start a re-read", "rotate-ccw", () => void this.reread(book));
 			} else {
 				for (const step of new Set([smallStep, largeStep])) {
-					add(`Advance ${plural(step, "page")}`, "plus", () => {
+					add(`Advance ${amount(step, state.percent !== null)}`, "plus", () => {
 						void movePosition(this.app, book, step, this.settings);
 					});
 				}
@@ -167,7 +168,9 @@ export default class ReadingProgressPlugin extends Plugin {
 					void finishBook(this.app, book, this.settings);
 				});
 			}
-			add("Set page\u2026", "pencil", () => this.promptPosition(book));
+			add(state.percent === null ? "Set page\u2026" : "Set percentage\u2026", "pencil", () =>
+				this.promptPosition(book),
+			);
 			menu.addSeparator();
 		} else if (active?.extension === "md") {
 			add(`Track ${active.basename} as a book\u2026`, "book-plus", () => {
@@ -195,6 +198,12 @@ export default class ReadingProgressPlugin extends Plugin {
 			() => {
 				if (editor) new InsertBlockModal(this.app, this, editor, "goal").open();
 			},
+			editor !== undefined,
+		);
+		add(
+			"Insert reading by day block",
+			"plus-square",
+			() => editor?.replaceSelection(`\`\`\`${DAYS_BLOCK}\n\`\`\`\n`),
 			editor !== undefined,
 		);
 		add(
@@ -320,7 +329,7 @@ export default class ReadingProgressPlugin extends Plugin {
 
 		this.addCommand({
 			id: "set-position",
-			name: "Set position to a specific page",
+			name: "Set reading position",
 			checkCallback: (checking) =>
 				this.withBook(checking, (file) => this.promptPosition(file)),
 		});
@@ -372,6 +381,12 @@ export default class ReadingProgressPlugin extends Plugin {
 			id: "insert-goal-block",
 			name: "Insert vault goal block",
 			editorCallback: (editor) => new InsertBlockModal(this.app, this, editor, "goal").open(),
+		});
+
+		this.addCommand({
+			id: "insert-days-block",
+			name: "Insert reading by day block",
+			editorCallback: (editor) => editor.replaceSelection(`\`\`\`${DAYS_BLOCK}\n\`\`\`\n`),
 		});
 
 		this.addCommand({

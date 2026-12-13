@@ -189,3 +189,51 @@ export function goalOptions(source: string, base: ReadingProgressSettings): Goal
 		unknown,
 	};
 }
+
+export const DAYS_KEYS = ["month", "days", "tag", "color", "height"] as const;
+
+export interface DaysOptions {
+	settings: ReadingProgressSettings;
+	/** A month as YYYY-MM, or null for the current one. */
+	month: string | null;
+	/** The last so many days up to today; wins over `month`. */
+	days: number | null;
+	color: string | null;
+	height: number | null;
+	/** Values the block could not use, worded for the reader. */
+	problems: string[];
+	unknown: string[];
+}
+
+export function daysOptions(source: string, base: ReadingProgressSettings): DaysOptions {
+	const { values, unknown } = parseOptions(source, DAYS_KEYS);
+	const problems: string[] = [];
+
+	let month: string | null = null;
+	if (values.month !== undefined) {
+		const match = /^(\d{4})-(\d{2})$/.exec(values.month);
+		if (match && Number(match[2]) >= 1 && Number(match[2]) <= 12) month = values.month;
+		else problems.push(`Ignored month "${values.month}": write it as YYYY-MM.`);
+	}
+
+	let days: number | null = null;
+	if (values.days !== undefined) {
+		days = count(values.days, 0, 1) || null;
+		if (days === null) problems.push(`Ignored days "${values.days}": write a whole number of days.`);
+	}
+
+	if (days !== null && month !== null) {
+		problems.push(`Ignored month "${month}": the days option is used instead.`);
+		month = null;
+	}
+
+	return {
+		settings: { ...base, bookTag: text(values.tag, base.bookTag) },
+		month,
+		days,
+		color: values.color ?? null,
+		height: values.height === undefined ? null : count(values.height, 10, 1),
+		problems,
+		unknown,
+	};
+}

@@ -65,7 +65,7 @@ export class ReadingProgressBasesView extends BasesView {
 				const barCell = row.createDiv({ cls: "reading-progress-bases-bar" });
 				renderBar(barCell, {
 					fraction: state.fraction,
-					complete: state.current >= state.total,
+					complete: state.fraction >= 1,
 					ariaLabel: `Reading progress for ${entry.file.basename}`,
 					valueNow: state.current,
 					valueMax: state.total,

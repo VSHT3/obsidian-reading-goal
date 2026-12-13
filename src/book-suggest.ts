@@ -1,4 +1,4 @@
-import { AbstractInputSuggest, type App, type TFile } from "obsidian";
+import { AbstractInputSuggest, type App, type TFile, parseFrontMatterAliases } from "obsidian";
 
 /**
  * File autocomplete for fields that name another note.
@@ -29,7 +29,10 @@ export class NoteSuggest extends AbstractInputSuggest<TFile> {
 			: files.filter(
 					(file) =>
 						file.basename.toLowerCase().includes(needle) ||
-						file.path.toLowerCase().includes(needle),
+						file.path.toLowerCase().includes(needle) ||
+						(parseFrontMatterAliases(this.app.metadataCache.getFileCache(file)?.frontmatter) ?? []).some(
+							(alias) => alias.toLowerCase().includes(needle),
+						),
 				);
 
 		return matches.sort((a, b) => {

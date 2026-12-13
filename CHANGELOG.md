@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+
+- Books can be tracked by percentage, for e-readers whose page numbers change with the font size. A book with a `currentpercent` property moves in percent, and the goal counts that share of its page count. **Track this note as a book** asks which unit to use. ([#9](https://github.com/VSHT3/obsidian-reading-goal/issues/9))
+- A `reading-days` block shows the pages read on each day of a month, or of the last few days, with a bar for each book. It needs **Keep a dated reading log** turned on. ([#10](https://github.com/VSHT3/obsidian-reading-goal/issues/10))
+- The `file` option of a progress block finds notes by alias. When several notes share the alias, the nearest one is used. ([#11](https://github.com/VSHT3/obsidian-reading-goal/issues/11))
+- **Insert reading by day block** command.
+
+### Changed
+
+- The books base works out each book's page from its percentage when it has one. Create the base again to pick this up.
+- The insert form writes a note's folder into `file` when the name alone would find a different note.
+- The **Set position to a specific page** command is now **Set reading position**, since it also sets a percentage. Hotkeys assigned to it keep working.
+
+### Fixed
+
+- `file: [[Note|shown text]]` now finds the note.
+
 ## 1.3.2
 
 - New plugin description and README: the plugin tracks anything with a total and a current number, and the install steps point at the community directory. No code changes.

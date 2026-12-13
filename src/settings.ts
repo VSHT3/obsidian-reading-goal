@@ -3,6 +3,11 @@ export interface ReadingProgressSettings {
 	pagesProperty: string;
 	/** Frontmatter key holding the reader's current position. */
 	currentPageProperty: string;
+	/**
+	 * Frontmatter key holding a position in percent. A note that has it tracks
+	 * progress by percentage instead of by page.
+	 */
+	percentProperty: string;
 	/** Frontmatter key holding the reading status. */
 	statusProperty: string;
 	/** Tag that marks a note as a book, without the leading '#'. */
@@ -80,6 +85,7 @@ export interface ReadingProgressSettings {
 export const DEFAULT_SETTINGS: ReadingProgressSettings = {
 	pagesProperty: "pages",
 	currentPageProperty: "currentpage",
+	percentProperty: "currentpercent",
 	statusProperty: "status",
 	bookTag: "Book",
 

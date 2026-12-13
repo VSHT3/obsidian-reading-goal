@@ -95,7 +95,7 @@ None of the commands has a hotkey out of the box. Assign your own under Settings
 | Rewind position by small step | -1 page by default |
 | Advance position by large step | +5 pages by default |
 | Rewind position by large step | -5 pages by default |
-| Set position to a specific page | Opens the page prompt |
+| Set reading position | Opens the page prompt |
 | Mark book as finished | Jumps to the last page |
 | Start a re-read | Adds one to the re-read count and returns to page 0 |
 | Update position for any book | Pick a book and set its page |
@@ -103,6 +103,7 @@ None of the commands has a hotkey out of the box. Assign your own under Settings
 | Track this note as a book | Sets up a note that has no page count |
 | Insert book progress block | Builds a block and inserts it at the cursor |
 | Insert vault goal block | The same, for the goal |
+| Insert reading by day block | Inserts an empty `reading-days` block |
 | Create books base | Creates the base, or opens it if it exists |
 | Show progress toward page goal | Shows the goal total in a notice |
 
@@ -132,6 +133,24 @@ With **Update status automatically** on, the status property changes with your p
 | Go back to page 0 | `to read` |
 
 The three values are settings. Any other status you have written yourself, such as `abandoned`, is left as it is.
+
+## Books tracked by percentage
+
+E-readers renumber their pages when you change the font size, so an e-book's page number rarely matches the printed book. Track such a book by percentage instead: a book with a `currentpercent` property moves in percent rather than pages.
+
+```yaml
+---
+tags:
+  - Book
+pages: 412           # the printed length, which counts toward the goal
+currentpercent: 37   # where your e-reader says you are
+status: reading
+---
+```
+
+The step buttons and hotkeys move it by your step sizes in percent, so `+1%` and `+5%` by default. The prompt behind **Percent…** takes `40`, `+5` or `-2`. The bar and the status follow the percentage, and the goal counts that share of the page count: 37% of 412 pages adds 152. Books tracked by page and by percentage count toward the same goal.
+
+**Track this note as a book** asks whether to track by page or by percentage. To switch a book later, add or remove the `currentpercent` property. While a note has it, its `currentpage` is ignored. The property name is a setting.
 
 ## The goal
 
@@ -167,6 +186,24 @@ There is one line per day and it is rewritten in place, so holding a hotkey prod
 
 With the log on, a book in progress shows your pace under its bar, for example "About 23 pages a day · 13 days left at this pace". The pace is the pages read since the earliest log entry in the last 30 days, divided by the days from that entry to today. It is measured to today, so it falls while a book sits untouched. It appears once the log has an entry from before today.
 
+### Reading by day
+
+With the log on, a `reading-days` block shows what you read on each day of the month, newest day first. Each book read that day gets a bar: the part read before that day is faint, and the pages read that day are in full colour.
+
+````markdown
+```reading-days
+```
+````
+
+| `reading-days` option | Meaning |
+| --- | --- |
+| `month` | A month such as `2026-11`. The current month when left out |
+| `days` | The last so many days up to today, instead of a month |
+| `tag` | Book tag to read logs from |
+| `color`, `height` | As for the other blocks |
+
+A day's pages are the distance from the log line before it. The first line in a book's log counts from page 0, so a book you were already partway through when you turned the log on shows all its earlier pages on that first day. A line lower than the one before it counts as no reading, unless the book had been finished, when it counts as the start of a re-read. Books tracked by percentage are logged as the page their percentage stands for.
+
 ## Several books in one note
 
 A progress block normally tracks the note it sits in. Give it a `file` and it tracks another note, with buttons that write to that note:
@@ -182,6 +219,8 @@ file: Perdido Street Station
 ````
 
 The dashboard at the top of this page is built this way.
+
+`file` also takes a note's alias. Two readers sharing a vault can keep their own `Dune` notes in separate folders, give them the aliases `Dune (Sam)` and `Dune (Alex)`, and point a block at either. A note's name wins over another note's alias. When several notes share an alias, the one nearest the note holding the block is used. The insert form fills in a name that leads to the note you picked, with its folder when the name alone is ambiguous.
 
 ## Tracking other things
 
@@ -228,7 +267,7 @@ Everything has a default under Settings → Reading Goal. A block can override m
 | Section | What you can change |
 | --- | --- |
 | Goal | Page goal (10,000 to begin with), deadline, whether books in progress count, words per page |
-| Book notes | The book tag and the property names, with a count of the notes they match |
+| Book notes | The book tag and the property names, including the one for books tracked by percentage, with a count of the notes they match |
 | Status | Automatic updates and the three status values |
 | Controls | The button row, both step sizes, rewind buttons, the page button |
 | Appearance | Bar colour, completed colour, bar height, percentage, label text for books and for the goal, the goal's details line |
@@ -258,12 +297,12 @@ percent: false
 
 | `reading-progress` option | Meaning |
 | --- | --- |
-| `file` | Track another note. Takes a note name or a `[[wikilink]]` |
+| `file` | Track another note. Takes a note name, a path, an alias or a `[[wikilink]]` |
 | `pages`, `current`, `status` | Property names to use for this block |
 | `small`, `large` | Step sizes |
 | `buttons` | Show the button row |
 | `plus`, `minus` | Show the forward or the back buttons |
-| `set` | Show the **Page…** button |
+| `set` | Show the **Page…** button (**Percent…** for a book tracked by percentage) |
 | `pace` | Show the pace line |
 | `percent` | Show the percentage |
 | `label` | `false` to hide the label, or your own text (see below) |

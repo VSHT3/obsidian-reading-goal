@@ -9,8 +9,13 @@ type Frontmatter = Record<string, unknown>;
 export interface BookState {
 	/** Total length, or null when the note does not declare a usable page count. */
 	total: number | null;
-	/** Current position. Absent or unparseable values read as 0. */
+	/**
+	 * Current page. Absent or unparseable values read as 0. For a book tracked
+	 * by percentage this is the page that percentage corresponds to.
+	 */
 	current: number;
+	/** Position in percent when the note tracks progress that way, otherwise null. */
+	percent: number | null;
 	/** Raw status value, if any. */
 	status: string | null;
 	/** Fraction read in [0, 1]. Zero when the total is unknown. */
@@ -33,23 +38,54 @@ function toCount(value: unknown): number | null {
 	return null;
 }
 
+/**
+ * The percentage a note records, or null when it tracks pages. Having the
+ * property at all is what puts a book in percent mode, so a property added
+ * but not yet filled in reads as 0%.
+ */
+function toPercent(
+	frontmatter: Frontmatter | undefined,
+	settings: ReadingProgressSettings,
+): number | null {
+	if (!frontmatter || !(settings.percentProperty in frontmatter)) return null;
+	return Math.min(toCount(frontmatter[settings.percentProperty]) ?? 0, 100);
+}
+
+/** The page a percentage of a book corresponds to. */
+export function pageAt(percent: number, total: number): number {
+	return Math.round((percent / 100) * total);
+}
+
 export function readBookState(
 	cache: CachedMetadata | null,
 	settings: ReadingProgressSettings,
 ): BookState {
 	const frontmatter = cache?.frontmatter;
 	const total = toCount(frontmatter?.[settings.pagesProperty]);
-	const current = toCount(frontmatter?.[settings.currentPageProperty]) ?? 0;
+	const percent = toPercent(frontmatter, settings);
 	const rawStatus: unknown = frontmatter?.[settings.statusProperty];
+	const status = typeof rawStatus === "string" ? rawStatus : null;
+	const length = total !== null && total > 0 ? total : null;
 
-	const bounded = total !== null && total > 0 ? Math.min(current, total) : current;
-	const fraction = total !== null && total > 0 ? bounded / total : 0;
+	if (percent !== null) {
+		return {
+			total,
+			current: length === null ? 0 : pageAt(percent, length),
+			percent,
+			status,
+			fraction: length === null ? 0 : percent / 100,
+		};
+	}
+
+	const current = toCount(frontmatter?.[settings.currentPageProperty]) ?? 0;
+	const bounded = length === null ? current : Math.min(current, length);
 
 	return {
 		total,
 		current: bounded,
-		status: typeof rawStatus === "string" ? rawStatus : null,
-		fraction,
+		percent: null,
+		status,
+		fraction: length === null ? 0 : bounded / length,
 	};
 }
 
@@ -84,6 +120,10 @@ export function isTrackable(
  * Apply a new position to a note, clamped to the book's length, updating the
  * status property when the book starts or completes.
  *
+ * Positions are in the note's own unit: percent for a note that has the
+ * percentage property, pages otherwise. `resolve` receives the current
+ * position and the largest allowed one, null when the page count is unknown.
+ *
  * The next position is resolved inside the frontmatter transaction rather than
  * from the metadata cache, because the cache lags writes. Resolving outside
  * would make rapid relative moves — holding a repeatable hotkey, or clicking a
@@ -95,26 +135,32 @@ export function isTrackable(
 async function applyPosition(
 	app: App,
 	file: TFile,
-	resolve: (current: number, total: number | null) => number,
+	resolve: (position: number, max: number | null) => number,
 	settings: ReadingProgressSettings,
 ): Promise<number | null> {
 	let written: number | null = null;
 	let previous: number | null = null;
+	let loggedPage: number | null = null;
 
 	try {
 		await app.fileManager.processFrontMatter(file, (frontmatter: Frontmatter) => {
 			const total = toCount(frontmatter[settings.pagesProperty]);
-			const current = toCount(frontmatter[settings.currentPageProperty]) ?? 0;
-			const upper = total !== null && total > 0 ? total : Number.MAX_SAFE_INTEGER;
-			const next = Math.min(Math.max(Math.round(resolve(current, total)), 0), upper);
+			const length = total !== null && total > 0 ? total : null;
+			const percentMode = toPercent(frontmatter, settings) !== null;
+			const key = percentMode ? settings.percentProperty : settings.currentPageProperty;
+			const max = percentMode ? 100 : length;
+			const upper = max ?? Number.MAX_SAFE_INTEGER;
 
-			frontmatter[settings.currentPageProperty] = next;
+			const position = Math.min(toCount(frontmatter[key]) ?? 0, upper);
+			const next = Math.min(Math.max(Math.round(resolve(position, max)), 0), upper);
 
-			if (settings.autoStatus && total !== null && total > 0) {
+			frontmatter[key] = next;
+
+			if (settings.autoStatus && max !== null) {
 				const status = frontmatter[settings.statusProperty];
 				const blank = typeof status !== "string" || status.trim().length === 0;
 
-				if (next >= total) {
+				if (next >= max) {
 					frontmatter[settings.statusProperty] = settings.finishedStatus;
 				} else if (next === 0) {
 					// Reset to the start: only demote a status this plugin manages,
@@ -131,8 +177,11 @@ async function applyPosition(
 				}
 			}
 
-			previous = current;
+			previous = position;
 			written = next;
+			// The log is kept in pages whatever unit the note uses, so the pace and
+			// the daily view can add books up. Without a length there is no page.
+			loggedPage = percentMode ? (length === null ? null : pageAt(next, length)) : next;
 		});
 	} catch (error) {
 		const message =
@@ -144,8 +193,8 @@ async function applyPosition(
 		return null;
 	}
 
-	if (settings.enableHistory && written !== null && written !== previous) {
-		await recordHistory(app, file, written, settings);
+	if (settings.enableHistory && written !== previous && loggedPage !== null) {
+		await recordHistory(app, file, loggedPage, settings);
 	}
 
 	return written;
@@ -169,17 +218,17 @@ async function recordHistory(
 	}
 }
 
-/** Move a note's position by a relative number of pages. */
+/** Move a note's position by a relative amount, in the note's own unit. */
 export async function movePosition(
 	app: App,
 	file: TFile,
 	delta: number,
 	settings: ReadingProgressSettings,
 ): Promise<number | null> {
-	return applyPosition(app, file, (current) => current + delta, settings);
+	return applyPosition(app, file, (position) => position + delta, settings);
 }
 
-/** Set a note's position to an absolute page number. */
+/** Set a note's position, in the note's own unit: a page, or a percentage. */
 export async function writePosition(
 	app: App,
 	file: TFile,
@@ -189,13 +238,13 @@ export async function writePosition(
 	return applyPosition(app, file, () => target, settings);
 }
 
-/** Set a note's position to the last page. */
+/** Set a note's position to the end of the book. */
 export async function finishBook(
 	app: App,
 	file: TFile,
 	settings: ReadingProgressSettings,
 ): Promise<number | null> {
-	return applyPosition(app, file, (current, total) => total ?? current, settings);
+	return applyPosition(app, file, (position, max) => max ?? position, settings);
 }
 
 /**
@@ -218,7 +267,11 @@ export async function startReread(
 			const previous = toCount(frontmatter[settings.rereadProperty]) ?? 0;
 			passes = previous + 1;
 			frontmatter[settings.rereadProperty] = passes;
-			frontmatter[settings.currentPageProperty] = 0;
+			const key =
+				toPercent(frontmatter, settings) === null
+					? settings.currentPageProperty
+					: settings.percentProperty;
+			frontmatter[key] = 0;
 			if (settings.autoStatus) {
 				frontmatter[settings.statusProperty] = settings.readingStatus;
 			}
@@ -285,7 +338,7 @@ export function collectGoalTotals(app: App, settings: ReadingProgressSettings): 
 			continue;
 		}
 
-		if (state.current > 0) totals.booksInProgress += 1;
+		if ((state.percent ?? state.current) > 0) totals.booksInProgress += 1;
 
 		if (rereads > 0) {
 			// Every pass before this one is complete. Counting distinct books,
@@ -307,7 +360,7 @@ export function collectGoalTotals(app: App, settings: ReadingProgressSettings): 
 function isFinished(state: BookState, settings: ReadingProgressSettings): boolean {
 	return (
 		state.status === settings.finishedStatus ||
-		(state.total !== null && state.total > 0 && state.current >= state.total)
+		state.fraction >= 1
 	);
 }
 
@@ -331,7 +384,7 @@ export function listBooks(app: App, settings: ReadingProgressSettings): BookEntr
 		books.push({ file, state, finished: isFinished(state, settings) });
 	}
 
-	const rank = (book: BookEntry) => (book.finished ? 2 : book.state.current > 0 ? 0 : 1);
+	const rank = (book: BookEntry) => (book.finished ? 2 : (book.state.percent ?? book.state.current) > 0 ? 0 : 1);
 
 	return books.sort((a, b) => {
 		const byRank = rank(a) - rank(b);
@@ -369,6 +422,9 @@ export function parsePositionInput(input: string, current: number, total: number
  * Turn a plain note into a book: add the book tag, record its length and
  * position, and give it a status when it has none.
  *
+ * With `byPercent`, `current` is a percentage and is written to the
+ * percentage property, which is what makes the book track by percent.
+ *
  * Returns false when the write was refused.
  */
 export async function trackBook(
@@ -377,6 +433,7 @@ export async function trackBook(
 	pages: number,
 	current: number,
 	settings: ReadingProgressSettings,
+	byPercent = false,
 ): Promise<boolean> {
 	try {
 		await app.fileManager.processFrontMatter(file, (frontmatter: Frontmatter) => {
@@ -393,15 +450,22 @@ export async function trackBook(
 			);
 			if (wanted.length > 0 && !tagged) frontmatter.tags = [...tags, wanted];
 
-			const position = Math.min(Math.max(Math.round(current), 0), pages);
+			const max = byPercent ? 100 : pages;
+			const position = Math.min(Math.max(Math.round(current), 0), max);
 			frontmatter[settings.pagesProperty] = pages;
-			frontmatter[settings.currentPageProperty] = position;
+			if (byPercent) {
+				frontmatter[settings.percentProperty] = position;
+			} else {
+				frontmatter[settings.currentPageProperty] = position;
+				// A leftover percentage would otherwise take over from the page.
+				delete frontmatter[settings.percentProperty];
+			}
 
 			const status: unknown = frontmatter[settings.statusProperty];
 			const blank = typeof status !== "string" || status.trim().length === 0;
 			if (settings.autoStatus && blank) {
 				frontmatter[settings.statusProperty] =
-					position >= pages
+					position >= max
 						? settings.finishedStatus
 						: position > 0
 							? settings.readingStatus

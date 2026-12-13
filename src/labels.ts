@@ -1,4 +1,5 @@
 import { formatPercent } from "./bar";
+import { plural } from "./pace";
 import type { BookState } from "./progress";
 import { applyTemplate, type TemplateResult } from "./template";
 
@@ -49,6 +50,19 @@ export function progressTokens(
 	};
 }
 
+/** Where a book stands, in its own unit: "Page 412 of 688" or "60% of 688 pages". */
+export function describePosition(state: BookState): string {
+	const total = (state.total ?? 0).toLocaleString();
+	return state.percent === null
+		? `Page ${state.current.toLocaleString()} of ${total}`
+		: `${state.percent}% of ${total} pages`;
+}
+
+/** A distance in a book's own unit: "5 pages" or "5%". */
+export function amount(value: number, percent: boolean): string {
+	return percent ? `${value.toLocaleString()}%` : plural(value, "page");
+}
+
 /**
  * The text above a book's bar: the template when there is one, otherwise the
  * built-in wording. `prefix` names the book when the bar tracks another note.
@@ -67,9 +81,9 @@ export function progressLabel(
 	return {
 		unknown: [],
 		text:
-			state.current >= total
+			state.fraction >= 1
 				? `${prefix}Finished \u2014 all ${total.toLocaleString()} pages.`
-				: `${prefix}Page ${state.current.toLocaleString()} of ${total.toLocaleString()}.`,
+				: `${prefix}${describePosition(state)}.`,
 	};
 }
 

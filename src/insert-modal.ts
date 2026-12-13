@@ -177,8 +177,15 @@ export class InsertBlockModal extends Modal {
 						isBookNote(this.app.metadataCache.getFileCache(file), this.plugin.settings),
 					);
 					suggest.onSelect((file) => {
-						this.draft.file = file.basename;
-						t.setValue(file.basename);
+						// The shortest name that finds this note, so same-named notes
+						// in different folders stay apart.
+						const link = this.app.metadataCache.fileToLinktext(
+							file,
+							this.app.workspace.getActiveFile()?.path ?? "",
+							true,
+						);
+						this.draft.file = link;
+						t.setValue(link);
 						suggest.close();
 						refresh();
 					});

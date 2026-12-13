@@ -45,6 +45,19 @@ export function getAllTags(cache: CachedMetadata): string[] | null {
 	return list.map((tag) => `#${String(tag).replace(/^#/, "")}`);
 }
 
+export function parseLinktext(linktext: string): { path: string; subpath: string } {
+	const index = linktext.indexOf("#");
+	return index === -1
+		? { path: linktext, subpath: "" }
+		: { path: linktext.slice(0, index), subpath: linktext.slice(index) };
+}
+
+export function parseFrontMatterAliases(frontmatter: Record<string, unknown> | null | undefined): string[] | null {
+	const raw = frontmatter?.aliases ?? frontmatter?.alias;
+	if (Array.isArray(raw)) return raw.map((alias) => String(alias).trim());
+	return typeof raw === "string" ? raw.split(",").map((alias) => alias.trim()) : null;
+}
+
 /** Fixed clock, so log dates are deterministic in tests. */
 export const FIXED_DATE = "2026-09-01";
 
@@ -73,6 +86,17 @@ export class FakeApp {
 		getFileCache: (file: TFile): CachedMetadata | null => {
 			const frontmatter = this.files.get(file.path);
 			return frontmatter ? { frontmatter } : null;
+		},
+		/** Exact paths and basenames; Obsidian's own matching is looser. */
+		getFirstLinkpathDest: (linkpath: string): TFile | null => {
+			const wanted = linkpath.toLowerCase();
+			const path = [...this.files.keys()].find(
+				(candidate) =>
+					candidate.toLowerCase() === wanted ||
+					candidate.toLowerCase() === `${wanted}.md` ||
+					new TFile(candidate).basename.toLowerCase() === wanted,
+			);
+			return path === undefined ? null : new TFile(path);
 		},
 	};
 

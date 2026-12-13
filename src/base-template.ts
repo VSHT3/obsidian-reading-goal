@@ -10,19 +10,22 @@ import type { ReadingProgressSettings } from "./settings";
 export function baseTemplate(settings: ReadingProgressSettings): string {
 	const pages = settings.pagesProperty;
 	const current = settings.currentPageProperty;
+	const percent = settings.percentProperty;
 	const status = settings.statusProperty;
 	const words = settings.wordsPerPage;
 
+	// A book tracked by percentage has no page property; its page is worked out.
 	return `filters:
   and:
     - file.hasTag("${settings.bookTag}")
 formulas:
-  percent: 'if(${pages}, ((${current} / ${pages}) * 100).round(0) + "%", "")'
-  remaining: 'if(${pages}, ${pages} - ${current}, "")'
+  page: 'if(${percent} || ${percent} == 0, (${pages} * ${percent} / 100).round(0), if(${current}, ${current}, 0))'
+  percent: 'if(${pages}, ((formula.page / ${pages}) * 100).round(0) + "%", "")'
+  remaining: 'if(${pages}, ${pages} - formula.page, "")'
   words: 'if(${pages}, ${pages} * ${words}, "")'
-  bar: 'if(${pages}, html("<progress value=\\"" + ${current} + "\\" max=\\"" + ${pages} + "\\"></progress>"), "")'
+  bar: 'if(${pages}, html("<progress value=\\"" + formula.page + "\\" max=\\"" + ${pages} + "\\"></progress>"), "")'
 properties:
-  note.${current}:
+  formula.page:
     displayName: Page
   note.${pages}:
     displayName: Length
@@ -46,14 +49,14 @@ views:
       - file.name
       - formula.bar
       - formula.percent
-      - note.${current}
+      - formula.page
       - note.${pages}
       - formula.remaining
     sort:
       - property: formula.percent
         direction: DESC
     summaries:
-      note.${current}: Sum
+      formula.page: Sum
       formula.remaining: Sum
 
   - type: table
@@ -95,6 +98,6 @@ views:
     name: Progress bars
     filters:
       and:
-        - '${current} > 0'
+        - 'formula.page > 0'
 `;
 }

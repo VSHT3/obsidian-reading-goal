@@ -14,7 +14,9 @@ import {
 	writePosition,
 } from "../src/progress";
 import { DEFAULT_SETTINGS } from "../src/settings";
-import { goalOptions, parseOptions, progressOptions } from "../src/block-options";
+import { daysOptions, goalOptions, parseOptions, progressOptions } from "../src/block-options";
+import { readingDays } from "../src/daily";
+import { resolveNote } from "../src/resolve-note";
 import { applyTemplate } from "../src/template";
 import { readLog, updateLog } from "../src/history";
 import { bookPace, describeGoalPace, formatPerDay, goalPace, parseDeadline } from "../src/pace";
@@ -581,7 +583,7 @@ section("Settings as defaults for blocks");
 	check("goal details follow the setting", goalOptions("", custom).showDetails, false);
 	check("a block can turn them back on", goalOptions("details: true", custom).showDetails, true);
 
-	const state = { total: 688, current: 349, status: "reading", fraction: 349 / 688 };
+	const state = { total: 688, current: 349, percent: null, status: "reading", fraction: 349 / 688 };
 	check(
 		"empty label template gives the built-in wording",
 		progressLabel("", state, "Dune", 400).text,
@@ -589,7 +591,7 @@ section("Settings as defaults for blocks");
 	);
 	check(
 		"built-in wording names another note's book",
-		progressLabel("", { ...state, current: 688 }, "Dune", 400, "Dune \u2014 ").text,
+		progressLabel("", { ...state, current: 688, fraction: 1 }, "Dune", 400, "Dune \u2014 ").text,
 		"Dune \u2014 Finished \u2014 all 688 pages.",
 	);
 	check(
@@ -603,6 +605,158 @@ section("Settings as defaults for blocks");
 		["{totl}", "{pace}"],
 	);
 	check("goal placeholders validate against their own list", unknownTokens("{read} {pace}", GOAL_TOKENS), []);
+}
+
+section("Progress by percentage");
+{
+	const app = new FakeApp();
+	const ebook = app.add("Ebook.md", { tags: ["Book"], pages: 400, currentpercent: 37 });
+	const state = readBookState(app.metadataCache.getFileCache(ebook), settings);
+	check("percent is read", state.percent, 37);
+	check("page is worked out from the length", state.current, 148);
+	check("fraction follows the percentage", state.fraction, 0.37);
+	check("percent books describe themselves in percent", progressLabel("", state, "Ebook", 400).text, "37% of 400 pages.");
+	check(
+		"a page book still gets a page",
+		readBookState({ frontmatter: { pages: 400, currentpage: 12 } }, settings).percent,
+		null,
+	);
+
+	const both = app.add("Both.md", { tags: ["Book"], pages: 200, currentpage: 150, currentpercent: "25" });
+	check(
+		"the percentage wins over a leftover page",
+		readBookState(app.metadataCache.getFileCache(both), settings).current,
+		50,
+	);
+	check(
+		"a percentage added but not filled in reads as 0%",
+		readBookState({ frontmatter: { pages: 200, currentpage: 150, currentpercent: null } }, settings).percent,
+		0,
+	);
+
+	const shelf = new FakeApp();
+	shelf.add("Short.md", { tags: ["Book"], pages: 40, currentpercent: 1 });
+	shelf.add("Nearly.md", { tags: ["Book"], pages: 50, currentpercent: 99 });
+	const totals = collectGoalTotals(asApp(shelf), settings);
+	check("1% of a short book is in progress, 99% is not finished", [totals.booksInProgress, totals.booksFinished], [2, 0]);
+	shelf.add("Aardvark.md", { tags: ["Book"], pages: 40, currentpercent: 0 });
+	check(
+		"the picker puts a book at 1% before an unstarted one",
+		listBooks(asApp(shelf), settings).map((book) => book.file.basename).at(-1),
+		"Aardvark",
+	);
+}
+
+await (async () => {
+	const app = new FakeApp();
+	const file = app.add("Ebook.md", { tags: ["Book"], pages: 300, currentpercent: 0, status: "to read" });
+	const logged = { ...settings, enableHistory: true };
+
+	check("steps move the percentage", await movePosition(asApp(app), file, 5, logged), 5);
+	check("the page property is left alone", app.frontmatterOf("Ebook.md").currentpage, undefined);
+	check("status starts reading", app.frontmatterOf("Ebook.md").status, "reading");
+	check("the log records the page, not the percentage", readLog(app.body("Ebook.md"), "Reading log"), [
+		{ date: FIXED_DATE, page: 15 },
+	]);
+
+	await writePosition(asApp(app), file, 250, settings);
+	check("a percentage is capped at 100", app.frontmatterOf("Ebook.md").currentpercent, 100);
+	check("100% finishes the book", app.frontmatterOf("Ebook.md").status, "finished");
+
+	await writePosition(asApp(app), file, 40, settings);
+	await finishBook(asApp(app), file, settings);
+	check("mark finished goes to 100%", app.frontmatterOf("Ebook.md").currentpercent, 100);
+
+	check("a finished percent book counts its full length", collectGoalTotals(asApp(app), settings).pagesRead, 300);
+
+	await startReread(asApp(app), file, settings);
+	check("a re-read resets the percentage", app.frontmatterOf("Ebook.md").currentpercent, 0);
+	check("and adds no page property", app.frontmatterOf("Ebook.md").currentpage, undefined);
+
+	const plain = app.add("Plain.md", { title: "x" });
+	await trackBook(asApp(app), plain, 500, 20, settings, true);
+	check("tracking by percent writes the percentage", app.frontmatterOf("Plain.md").currentpercent, 20);
+	check("and no page", app.frontmatterOf("Plain.md").currentpage, undefined);
+
+	const switched = app.add("Switched.md", { currentpercent: 10 });
+	await trackBook(asApp(app), switched, 500, 20, settings);
+	check("tracking by page drops a leftover percentage", app.frontmatterOf("Switched.md").currentpercent, undefined);
+})();
+
+section("Another note by alias");
+{
+	const app = new FakeApp();
+	const mine = app.add("Me/Dune.md", { aliases: ["Dune (mine)"] });
+	const theirs = app.add("Partner/Dune.md", { aliases: "Dune (partner)" });
+	app.add("Partner/Notes A.md", { aliases: ["Shared"] });
+	app.add("Me/Notes B.md", { aliases: ["shared"] });
+	app.add("Children of Dune.md", {});
+	const resolve = (name: string, source = "Dashboard.md") =>
+		resolveNote(asApp(app), name, source)?.path ?? null;
+
+	check("a note name still works", resolve("Children of Dune"), "Children of Dune.md");
+	check("an alias finds its note", resolve("Dune (partner)"), theirs.path);
+	check("aliases ignore capitals", resolve("dune (MINE)"), mine.path);
+	check("a wikilink with display text", resolve("[[Dune (mine)|my copy]]"), mine.path);
+	check("a shared alias prefers the nearest note", resolve("Shared", "Partner/Dashboard.md"), "Partner/Notes A.md");
+	check("from the other folder, the other note", resolve("Shared", "Me/Reading.md"), "Me/Notes B.md");
+	check("an unknown name finds nothing", resolve("Dune (nobody)"), null);
+}
+
+section("Reading by day");
+{
+	const log = (title: string, total: number | null, entries: [string, number][]) => ({
+		path: `${title}.md`,
+		title,
+		total,
+		entries: entries.map(([day, page]) => ({ day, page })),
+	});
+	const days = readingDays(
+		[
+			log("Dune", 688, [
+				["2026-11-03", 40],
+				["2026-10-30", 20],
+				["2026-11-05", 30],
+				["2026-11-06", 90],
+			]),
+			log("Emma", 300, [
+				["2026-11-01", 300],
+				["2026-11-03", 25],
+			]),
+		],
+		"2026-11-01",
+		"2026-11-30",
+	);
+	check("newest day first", days.map((day) => day.day), ["2026-11-06", "2026-11-03", "2026-11-01"]);
+	check(
+		"a day sums its books, most pages first",
+		days[1],
+		{
+			day: "2026-11-03",
+			pages: 45,
+			books: [
+				{ path: "Emma.md", title: "Emma", total: 300, from: 0, to: 25, pages: 25 },
+				{ path: "Dune.md", title: "Dune", total: 688, from: 20, to: 40, pages: 20 },
+			],
+		},
+	);
+	check("an entry before the range is the starting point", days[0].books[0].from, 30);
+	check("a first entry counts from page 0", days[2].pages, 300);
+	check("a step back reads nothing", days.some((day) => day.day === "2026-11-05"), false);
+	check("an empty range", readingDays([log("Dune", 688, [["2026-11-03", 40]])], "2026-12-01", "2026-12-31"), []);
+
+	check("days options default to this month", [daysOptions("", settings).month, daysOptions("", settings).days], [null, null]);
+	check("a month is taken", daysOptions("month: 2026-11", settings).month, "2026-11");
+	check("a bad month is named", daysOptions("month: November", settings).problems, [
+		'Ignored month "November": write it as YYYY-MM.',
+	]);
+	check("days is taken", daysOptions("days: 7", settings).days, 7);
+	check("zero days is refused", daysOptions("days: 0", settings).problems.length, 1);
+	check(
+		"days wins over month, and says so",
+		[daysOptions("month: 2026-11\ndays: 7", settings).month, daysOptions("month: 2026-11\ndays: 7", settings).problems.length],
+		[null, 1],
+	);
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

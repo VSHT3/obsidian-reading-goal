@@ -215,3 +215,56 @@
 .reading-progress-bases-count {
 	min-width: 7.5em;
 }
+
+/* Reading by day */
+.reading-progress-day {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+	margin-top: var(--size-4-2);
+}
+
+.reading-progress-day-heading {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	font-variant-numeric: tabular-nums;
+}
+
+.reading-progress-day-row {
+	display: grid;
+	grid-template-columns: minmax(8em, 16em) 1fr auto;
+	align-items: center;
+	gap: var(--size-4-3);
+}
+
+.reading-progress-day-title {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.reading-progress-day-segment {
+	position: absolute;
+	top: 0;
+}
+
+.reading-progress-day-before {
+	opacity: 0.3;
+}
+
+.reading-progress-day-count {
+	min-width: 3.5em;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.is-phone .reading-progress-day-row {
+	grid-template-columns: 1fr auto;
+}
+
+.is-phone .reading-progress-day-title {
+	grid-column: 1 / -1;
+}

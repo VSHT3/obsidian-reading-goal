@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, type FuzzyMatch, type TFile } from "obsidian";
 import { formatPercent } from "./bar";
+import { describePosition } from "./labels";
 import { listBooks, type BookEntry } from "./progress";
 import type { ReadingProgressSettings } from "./settings";
 
@@ -37,9 +38,11 @@ export class BookPickerModal extends FuzzySuggestModal<BookEntry> {
 			cls: "reading-progress-suggest-path",
 			text: finished
 				? `Finished \u00b7 ${total.toLocaleString()} pages`
-				: state.current === 0
+				: (state.percent ?? state.current) === 0
 					? `Not started \u00b7 ${total.toLocaleString()} pages`
-					: `Page ${state.current.toLocaleString()} of ${total.toLocaleString()} \u00b7 ${formatPercent(state.fraction)}`,
+					: state.percent === null
+						? `${describePosition(state)} \u00b7 ${formatPercent(state.fraction)}`
+						: describePosition(state),
 		});
 	}
 
